@@ -7,30 +7,21 @@
 #define PORT 8080
 #define BACKLOG 5
 #define BUFFER_SIZE 4096
+#define HTML_BUFFER_SIZE 8192
 
 int main(void)
 {
     int server_socket;
     int client_socket;
-    char buffer[BUFFER_SIZE];
-    char response[BUFFER_SIZE];
+    char request[BUFFER_SIZE];
+    char header[BUFFER_SIZE];
+    char html[HTML_BUFFER_SIZE];
     ssize_t bytes_received;
     ssize_t bytes_sent;
-    int response_length;
+    size_t html_length;
+    int header_length;
+    FILE *html_file;
     struct sockaddr_in server_address = {0};
-
-    const char html[] =
-        "<!DOCTYPE html>"
-        "<html>"
-        "<head>"
-        "<meta charset=\"UTF-8\">"
-        "<title>C HTTP Server</title>"
-        "</head>"
-        "<body>"
-        "<h1>Hello from my C server!</h1>"
-        "<p>This server can now handle multiple requests.</p>"
-        "</body>"
-        "</html>";
 
     /* Crea il socket TCP di ascolto. */
     server_socket = socket(AF_INET, SOCK_STREAM, 0);
@@ -63,30 +54,13 @@ int main(void)
         return 1;
     }
 
-    /* Prepara la risposta HTTP, uguale per tutti i client. */
-    response_length = snprintf(
-        response,
-        sizeof(response),
-        "HTTP/1.1 200 OK\r\n"
-        "Content-Type: text/html; charset=UTF-8\r\n"
-        "Content-Length: %zu\r\n"
-        "Connection: close\r\n"
-        "\r\n"
-        "%s",
-        sizeof(html) - 1,
-        html
-    );
-
     printf("Server listening on port %d\n", PORT);
     printf("Press Ctrl+C to stop the server.\n");
 
-    /*
-     * Il server continua ad accettare client finché
-     * non viene interrotto manualmente.
-     */
     while (1) {
         printf("\nWaiting for a client...\n");
 
+        /* Accetta una nuova connessione. */
         client_socket = accept(server_socket, NULL, NULL);
 
         if (client_socket == -1) {
@@ -96,11 +70,11 @@ int main(void)
 
         printf("Client connected successfully\n");
 
-        /* Riceve la richiesta HTTP del client corrente. */
+        /* Riceve la richiesta HTTP. */
         bytes_received = recv(
             client_socket,
-            buffer,
-            sizeof(buffer) - 1,
+            request,
+            sizeof(request) - 1,
             0
         );
 
@@ -116,38 +90,86 @@ int main(void)
             continue;
         }
 
-        buffer[bytes_received] = '\0';
+        request[bytes_received] = '\0';
 
         printf("\nHTTP request received:\n\n");
-        printf("%s\n", buffer);
+        printf("%s\n", request);
 
-        /* Invia la risposta HTTP al client corrente. */
-        bytes_sent = send(
-            client_socket,
-            response,
-            (size_t)response_length,
-            0
-        );
+        /*
+         * Apre index.html in modalità di lettura binaria.
+         * Il file deve trovarsi nella cartella dalla quale
+         * viene avviato il server.
+         */
+        html_file = fopen("index.html", "rb");
 
-        if (bytes_sent == -1) {
-            perror("send");
+        if (html_file == NULL) {
+            perror("fopen");
             close(client_socket);
             continue;
         }
 
-        printf("HTTP response sent successfully\n");
+        /* Legge il contenuto del file nel buffer html. */
+        html_length = fread(
+            html,
+            1,
+            sizeof(html),
+            html_file
+        );
 
-        /*
-         * Chiude soltanto il socket connesso al client.
-         * Il socket di ascolto rimane aperto.
-         */
+        if (ferror(html_file)) {
+            perror("fread");
+            fclose(html_file);
+            close(client_socket);
+            continue;
+        }
+
+        fclose(html_file);
+
+        /* Costruisce le intestazioni della risposta HTTP. */
+        header_length = snprintf(
+            header,
+            sizeof(header),
+            "HTTP/1.1 200 OK\r\n"
+            "Content-Type: text/html; charset=UTF-8\r\n"
+            "Content-Length: %zu\r\n"
+            "Connection: close\r\n"
+            "\r\n",
+            html_length
+        );
+
+        /* Invia prima le intestazioni HTTP. */
+        bytes_sent = send(
+            client_socket,
+            header,
+            (size_t)header_length,
+            0
+        );
+
+        if (bytes_sent == -1) {
+            perror("send header");
+            close(client_socket);
+            continue;
+        }
+
+        /* Invia poi il contenuto di index.html. */
+        bytes_sent = send(
+            client_socket,
+            html,
+            html_length,
+            0
+        );
+
+        if (bytes_sent == -1) {
+            perror("send html");
+            close(client_socket);
+            continue;
+        }
+
+        printf("index.html sent successfully\n");
+
         close(client_socket);
     }
 
-    /*
-     * Con questo ciclo infinito l'istruzione non viene
-     * normalmente raggiunta. La conserviamo per chiarezza.
-     */
     close(server_socket);
 
     return 0;
