@@ -28,11 +28,11 @@ int main(void)
         "</head>"
         "<body>"
         "<h1>Hello from my C server!</h1>"
-        "<p>This page was sent by a program running in WSL.</p>"
+        "<p>This server can now handle multiple requests.</p>"
         "</body>"
         "</html>";
 
-    /* Crea un socket IPv4 di tipo TCP. */
+    /* Crea il socket TCP di ascolto. */
     server_socket = socket(AF_INET, SOCK_STREAM, 0);
 
     if (server_socket == -1) {
@@ -40,7 +40,7 @@ int main(void)
         return 1;
     }
 
-    /* Prepara l'indirizzo del server. */
+    /* Prepara l'indirizzo IPv4 del server. */
     server_address.sin_family = AF_INET;
     server_address.sin_addr.s_addr = htonl(INADDR_ANY);
     server_address.sin_port = htons(PORT);
@@ -63,58 +63,65 @@ int main(void)
         return 1;
     }
 
-    printf("Server listening on port %d\n", PORT);
-    printf("Waiting for a client...\n");
-
-    /* Attende e accetta una connessione. */
-    client_socket = accept(server_socket, NULL, NULL);
-
-    if (client_socket == -1) {
-        perror("accept");
-        close(server_socket);
-        return 1;
-    }
-
-    printf("Client connected successfully\n");
-
-    /* Riceve la richiesta HTTP. */
-    bytes_received = recv(
-        client_socket,
-        buffer,
-        sizeof(buffer) - 1,
-        0
+    /* Prepara la risposta HTTP, uguale per tutti i client. */
+    response_length = snprintf(
+        response,
+        sizeof(response),
+        "HTTP/1.1 200 OK\r\n"
+        "Content-Type: text/html; charset=UTF-8\r\n"
+        "Content-Length: %zu\r\n"
+        "Connection: close\r\n"
+        "\r\n"
+        "%s",
+        sizeof(html) - 1,
+        html
     );
 
-    if (bytes_received == -1) {
-        perror("recv");
-        close(client_socket);
-        close(server_socket);
-        return 1;
-    }
+    printf("Server listening on port %d\n", PORT);
+    printf("Press Ctrl+C to stop the server.\n");
 
-    if (bytes_received == 0) {
-        printf("The client closed the connection without sending data\n");
-    } else {
+    /*
+     * Il server continua ad accettare client finché
+     * non viene interrotto manualmente.
+     */
+    while (1) {
+        printf("\nWaiting for a client...\n");
+
+        client_socket = accept(server_socket, NULL, NULL);
+
+        if (client_socket == -1) {
+            perror("accept");
+            continue;
+        }
+
+        printf("Client connected successfully\n");
+
+        /* Riceve la richiesta HTTP del client corrente. */
+        bytes_received = recv(
+            client_socket,
+            buffer,
+            sizeof(buffer) - 1,
+            0
+        );
+
+        if (bytes_received == -1) {
+            perror("recv");
+            close(client_socket);
+            continue;
+        }
+
+        if (bytes_received == 0) {
+            printf("The client closed the connection without sending data\n");
+            close(client_socket);
+            continue;
+        }
+
         buffer[bytes_received] = '\0';
 
         printf("\nHTTP request received:\n\n");
         printf("%s\n", buffer);
 
-        /* Costruisce la risposta HTTP. */
-        response_length = snprintf(
-            response,
-            sizeof(response),
-            "HTTP/1.1 200 OK\r\n"
-            "Content-Type: text/html; charset=UTF-8\r\n"
-            "Content-Length: %zu\r\n"
-            "Connection: close\r\n"
-            "\r\n"
-            "%s",
-            sizeof(html) - 1,
-            html
-        );
-
-        /* Invia la risposta al browser. */
+        /* Invia la risposta HTTP al client corrente. */
         bytes_sent = send(
             client_socket,
             response,
@@ -125,14 +132,22 @@ int main(void)
         if (bytes_sent == -1) {
             perror("send");
             close(client_socket);
-            close(server_socket);
-            return 1;
+            continue;
         }
 
         printf("HTTP response sent successfully\n");
+
+        /*
+         * Chiude soltanto il socket connesso al client.
+         * Il socket di ascolto rimane aperto.
+         */
+        close(client_socket);
     }
 
-    close(client_socket);
+    /*
+     * Con questo ciclo infinito l'istruzione non viene
+     * normalmente raggiunta. La conserviamo per chiarezza.
+     */
     close(server_socket);
 
     return 0;
