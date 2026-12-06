@@ -3,12 +3,38 @@
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
+#include <errno.h>
 
 #define PORT 8080
 #define BACKLOG 5
 #define BUFFER_SIZE 4096
 #define HTML_BUFFER_SIZE 8192
+/* Invia tutti i byte: restituisce 0 se riesce, -1 in caso di errore. */
+static int send_all(int socket_fd, const char *dati, size_t lunghezza)
+{
+    size_t totale = 0;
 
+    while (totale < lunghezza) {
+        ssize_t inviati = send(socket_fd, dati + totale,
+                               lunghezza - totale, MSG_NOSIGNAL);
+
+        if (inviati < 0) {
+            if (errno == EINTR) {
+                continue;  /* Chiamata interrotta: riprova dallo stesso punto. */
+            }
+            return -1;
+        }
+
+        if (inviati == 0) {
+            errno = EIO;
+            return -1;  /* Nessun progresso: evita un ciclo infinito. */
+        }
+
+        totale += (size_t)inviati;
+    }
+
+    return 0;
+}
 int main(void)
 {
     int server_socket;
@@ -17,7 +43,6 @@ int main(void)
     char header[BUFFER_SIZE];
     char html[HTML_BUFFER_SIZE];
     ssize_t bytes_received;
-    ssize_t bytes_sent;
     size_t html_length;
     int header_length;
     FILE *html_file;
@@ -112,13 +137,13 @@ if (strcmp(percorso, "/") != 0 &&
         "Connection: close\r\n"
         "\r\n";
 
-    if (send(client_socket, risposta_404, sizeof(risposta_404) - 1, 0) == -1) {
-        perror("send 404");
-    }
+                if (send_all(client_socket, risposta_404, sizeof(risposta_404) - 1) == -1) {
+                perror("send 404");
+            }
 
-    close(client_socket);
-    continue;
-}
+            close(client_socket);
+            continue;
+        }
 
         /*
          * Apre index.html in modalità di lettura binaria.
@@ -163,32 +188,24 @@ if (strcmp(percorso, "/") != 0 &&
         );
 
         /* Invia prima le intestazioni HTTP. */
-        bytes_sent = send(
-            client_socket,
-            header,
-            (size_t)header_length,
-            0
-        );
+        /* snprintf() può segnalare un errore o un'intestazione troppo lunga. */
+if (header_length < 0 || (size_t)header_length >= sizeof(header)) {
+    fprintf(stderr, "Impossibile costruire le intestazioni HTTP\n");
+    close(client_socket);
+    continue;
+}
 
-        if (bytes_sent == -1) {
-            perror("send header");
-            close(client_socket);
-            continue;
-        }
+if (send_all(client_socket, header, (size_t)header_length) == -1) {
+    perror("send header");
+    close(client_socket);
+    continue;
+}
 
-        /* Invia poi il contenuto di index.html. */
-        bytes_sent = send(
-            client_socket,
-            html,
-            html_length,
-            0
-        );
-
-        if (bytes_sent == -1) {
-            perror("send html");
-            close(client_socket);
-            continue;
-        }
+if (send_all(client_socket, html, html_length) == -1) {
+    perror("send html");
+    close(client_socket);
+    continue;
+}
 
         printf("index.html sent successfully\n");
 
