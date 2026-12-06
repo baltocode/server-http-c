@@ -94,6 +94,31 @@ int main(void)
 
         printf("\nHTTP request received:\n\n");
         printf("%s\n", request);
+        char percorso[256];
+
+/* Esempio: da "GET /prova HTTP/1.1" estrae "/prova". */
+if (sscanf(request, "%*s %255s", percorso) != 1) {
+    close(client_socket);
+    continue;
+}
+
+/* Solo questi due percorsi portano alla nostra pagina. */
+if (strcmp(percorso, "/") != 0 &&
+    strcmp(percorso, "/index.html") != 0) {
+
+    const char risposta_404[] =
+        "HTTP/1.1 404 Not Found\r\n"
+        "Content-Length: 0\r\n"
+        "Connection: close\r\n"
+        "\r\n";
+
+    if (send(client_socket, risposta_404, sizeof(risposta_404) - 1, 0) == -1) {
+        perror("send 404");
+    }
+
+    close(client_socket);
+    continue;
+}
 
         /*
          * Apre index.html in modalità di lettura binaria.
